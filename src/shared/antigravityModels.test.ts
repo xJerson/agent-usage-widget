@@ -3,6 +3,7 @@ import {
   ARGON_MODEL_AGENT,
   GEMINI_MODEL_AGENT,
   THIRD_PARTY_MODEL_AGENT,
+  extractAntigravityModels,
   splitAntigravityEntry,
 } from './antigravityModels';
 import type { UsageEntry } from './types';
@@ -58,5 +59,43 @@ describe('splitAntigravityEntry', () => {
     expect(gemini.snapshot).toBeNull();
     expect(argon.snapshot).toBeNull();
     expect(thirdParty.snapshot).toBeNull();
+  });
+});
+
+describe('extractAntigravityModels', () => {
+  const baseAgent = { id: 'antigravity', name: 'Antigravity', planLabel: '', brand: '#4E82EE', brandLight: '#A87FFB' };
+
+  it('omits retired families (e.g. Argon) when they are absent from windows', () => {
+    const entry: UsageEntry = {
+      agent: baseAgent,
+      snapshot: {
+        agentId: 'antigravity',
+        updatedAt: 1000,
+        windows: [
+          { id: 'gemini-5h', label: 'Gemini · 5h', models: 'Gemini 4 Neon', order: 1, minutes: 300, usedPercent: 28, resetsAt: 2000 },
+          { id: 'gemini-weekly', label: 'Gemini · Weekly (7d)', models: 'Gemini 4 Neon', order: 2, minutes: 10080, usedPercent: 10, resetsAt: 3000 },
+          { id: '3p-5h', label: 'Claude & OSS (3P) · 5h', order: 4, minutes: 300, usedPercent: 0, resetsAt: null },
+        ],
+      },
+    };
+    const models = extractAntigravityModels(entry);
+    expect(models.map((m) => m.key)).toEqual(['3p', 'gemini']);
+  });
+
+  it('creates a dynamic widget entry automatically for any new quota family', () => {
+    const entry: UsageEntry = {
+      agent: baseAgent,
+      snapshot: {
+        agentId: 'antigravity',
+        updatedAt: 1000,
+        windows: [
+          { id: 'gemini-5h', label: 'Gemini · 5h', order: 1, minutes: 300, usedPercent: 10, resetsAt: 2000 },
+          { id: 'nebula-5h', label: 'Nebula · 5h', models: 'Nebula', order: 6, minutes: 300, usedPercent: 40, resetsAt: 2000 },
+        ],
+      },
+    };
+    const models = extractAntigravityModels(entry);
+    expect(models.map((m) => m.key)).toEqual(['nebula', 'gemini']);
+    expect(models[0]!.shortName).toBe('Nebula');
   });
 });

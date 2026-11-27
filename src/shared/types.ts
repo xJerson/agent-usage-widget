@@ -102,7 +102,7 @@ export interface ToastMessage {
   kind: 'info' | 'error';
 }
 
-export type AntigravityModelKey = 'gemini' | '3p' | 'argon';
+export type AntigravityModelKey = string;
 
 /** Content of the detail panel window. */
 export interface FloatPanelData {

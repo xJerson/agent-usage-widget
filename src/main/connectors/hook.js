@@ -151,10 +151,18 @@ function collectAgyKeys(storedQuota, incomingQuota) {
 // -> { window, fromIncoming } (window undefined when nothing live is left)
 function mergeAgyBucket(stored, incoming, nowMs) {
   const s = stored && stored.ms > nowMs ? stored : null;
+  const iIdle = incoming && incoming.ms === 0 && incoming.remaining_fraction >= 1 ? incoming : null;
   const i = incoming && incoming.ms > nowMs ? incoming : null;
-  if (!s && !i) return { window: undefined, fromIncoming: false };
+  if (!s && !i) {
+    if (iIdle) return { window: iIdle, fromIncoming: !stored || stored.ms !== 0 };
+    return { window: undefined, fromIncoming: false };
+  }
   if (!s) return { window: i, fromIncoming: true };
-  if (!i) return { window: s, fromIncoming: false };
+  if (!i) {
+    // Drop a retired/unused 0% bucket that the CLI stopped reporting, while keeping in-progress usage until reset.
+    if (s.remaining_fraction >= 1 && !iIdle) return { window: undefined, fromIncoming: false };
+    return { window: s, fromIncoming: false };
+  }
   const diff = i.ms - s.ms;
   if (diff > AGY_SAME_WINDOW_MS) return { window: i, fromIncoming: true };
   if (diff < -AGY_SAME_WINDOW_MS) return { window: s, fromIncoming: false };

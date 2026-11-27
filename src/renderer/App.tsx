@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { splitAntigravityEntry } from '../shared/antigravityModels';
+import { extractAntigravityModels } from '../shared/antigravityModels';
 import { connectHintFor } from '../shared/connectHint';
 import { clampScale } from '../shared/geometry';
 import type { AntigravityModelKey, ConnectorStatus, ConnectPreview, Orientation } from '../shared/types';
@@ -33,7 +33,7 @@ export function App() {
   const [primaryModel, setPrimaryModel] = useState<AntigravityModelKey>(() => {
     try {
       const saved = localStorage.getItem('agy_primary_model');
-      if (saved === 'gemini' || saved === '3p' || saved === 'argon') return saved;
+      if (saved && saved.trim()) return saved.trim();
     } catch {}
     return 'gemini';
   });
@@ -43,13 +43,12 @@ export function App() {
   }, []);
 
   const selectPrimaryModel = useCallback(
-    (key: AntigravityModelKey, collapse = false) => {
+    (key: AntigravityModelKey, displayName: string, collapse = false) => {
       setPrimaryModel(key);
       try {
         localStorage.setItem('agy_primary_model', key);
       } catch {}
-      const name = key === 'argon' ? 'Argon 4' : key === '3p' ? 'Claude / 3P' : 'Gemini';
-      showToast(`${name} seleccionado`);
+      showToast(`${displayName} seleccionado`);
       if (collapse) {
         setAgyExpanded(false);
         try {
@@ -164,8 +163,9 @@ export function App() {
     const direct = entries.find((e) => e.agent.id === openId);
     if (direct) {
       if (openId === 'antigravity') {
-        const sub = splitAntigravityEntry(direct);
-        return primaryModel === 'argon' ? sub.argon : primaryModel === '3p' ? sub.thirdParty : sub.gemini;
+        const models = extractAntigravityModels(direct);
+        const chosen = models.find((m) => m.key === primaryModel) ?? models[models.length - 1];
+        return chosen ? chosen.entry : direct;
       }
       return direct;
     }
@@ -252,104 +252,71 @@ export function App() {
           <div className={`column ${orientation}`}>
             {entries.map((entry) => {
               if (entry.agent.id === 'antigravity') {
-                const sub = splitAntigravityEntry(entry);
-                if (agyExpanded) {
+                const models = extractAntigravityModels(entry);
+                const activeModel = models.find((m) => m.key === primaryModel) ?? models[models.length - 1]!;
+                const canExpand = models.length > 1;
+
+                if (agyExpanded && canExpand) {
                   return (
                     <div className="antigravity-cluster" key={entry.agent.id}>
-                      <div className="item sub-item in" data-agent="antigravity:3p">
-                        <Bubble
-                          entry={{
-                            ...sub.thirdParty,
-                            agent: {
-                              ...sub.thirdParty.agent,
-                              name: primaryModel === '3p' ? '✓ Claude 3P' : 'Claude 3P',
-                            },
-                          }}
-                          logoId="antigravity:3p"
-                          now={now}
-                          open={false}
-                          editing={editing}
-                          onToggle={() => selectPrimaryModel('3p', true)}
-                          onEdit={enterEdit}
-                          onContextMenu={closeAgyExpanded}
-                        />
-                      </div>
-                      <div className="item sub-item in" data-agent="antigravity:argon">
-                        <Bubble
-                          entry={{
-                            ...sub.argon,
-                            agent: {
-                              ...sub.argon.agent,
-                              name: primaryModel === 'argon' ? '✓ Argon 4' : 'Argon 4',
-                            },
-                          }}
-                          logoId="antigravity:argon"
-                          now={now}
-                          open={false}
-                          editing={editing}
-                          onToggle={() => selectPrimaryModel('argon', true)}
-                          onEdit={enterEdit}
-                          onContextMenu={closeAgyExpanded}
-                        />
-                      </div>
-                      <div className="item" data-agent="antigravity:gemini">
-                        <Bubble
-                          entry={{
-                            ...sub.gemini,
-                            agent: {
-                              ...sub.gemini.agent,
-                              name: primaryModel === 'gemini' ? '✓ Gemini' : 'Gemini',
-                            },
-                          }}
-                          logoId="antigravity:gemini"
-                          now={now}
-                          open={false}
-                          editing={editing}
-                          onToggle={() => selectPrimaryModel('gemini', true)}
-                          onEdit={enterEdit}
-                          onContextMenu={closeAgyExpanded}
-                          consent={
-                            prompts[entry.agent.id] && !editing
-                              ? {
-                                  onAnswer: (accept) => answerConnect(entry.agent.id, accept),
-                                  onInfo: () => setOpenId((id) => (id === entry.agent.id ? null : entry.agent.id)),
-                                }
-                              : null
-                          }
-                        />
-                      </div>
+                      {models.map((m, idx) => {
+                        const isAnchor = idx === models.length - 1;
+                        const isSelected = m.key === activeModel.key;
+                        return (
+                          <div
+                            key={m.key}
+                            className={isAnchor ? 'item' : 'item sub-item in'}
+                            data-agent={`antigravity:${m.key}`}
+                          >
+                            <Bubble
+                              entry={{
+                                ...m.entry,
+                                agent: {
+                                  ...m.entry.agent,
+                                  name: isSelected ? `✓ ${m.shortName}` : m.shortName,
+                                },
+                              }}
+                              logoId={m.logoId}
+                              now={now}
+                              open={false}
+                              editing={editing}
+                              onToggle={() => selectPrimaryModel(m.key, m.shortName, true)}
+                              onEdit={enterEdit}
+                              onContextMenu={closeAgyExpanded}
+                              consent={
+                                isAnchor && prompts[entry.agent.id] && !editing
+                                  ? {
+                                      onAnswer: (accept) => answerConnect(entry.agent.id, accept),
+                                      onInfo: () => setOpenId((id) => (id === entry.agent.id ? null : entry.agent.id)),
+                                    }
+                                  : null
+                              }
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 }
-
-                const activeSubEntry =
-                  primaryModel === 'argon' ? sub.argon :
-                  primaryModel === '3p' ? sub.thirdParty :
-                  sub.gemini;
-
-                const primaryName =
-                  primaryModel === 'argon' ? 'Argon 4' :
-                  primaryModel === '3p' ? 'Claude 3P' :
-                  'Gemini';
 
                 return (
                   <div className="item" key={entry.agent.id} data-agent="antigravity">
                     <Bubble
                       entry={{
-                        ...activeSubEntry,
+                        ...activeModel.entry,
                         agent: {
-                          ...activeSubEntry.agent,
+                          ...activeModel.entry.agent,
                           id: 'antigravity',
-                          name: `Antigravity · ${primaryName}`,
+                          name: `Antigravity · ${activeModel.shortName}`,
                         },
                       }}
-                      logoId={`antigravity:${primaryModel}`}
+                      logoId={activeModel.logoId}
                       now={now}
                       open={openId === 'antigravity'}
                       editing={editing}
                       onToggle={() => setOpenId((id) => (id === 'antigravity' ? null : 'antigravity'))}
                       onEdit={enterEdit}
-                      onContextMenu={toggleAgyExpanded}
+                      onContextMenu={canExpand ? toggleAgyExpanded : undefined}
                       consent={
                         prompts[entry.agent.id] && !editing
                           ? {

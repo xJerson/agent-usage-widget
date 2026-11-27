@@ -18,13 +18,14 @@ const MAX_PLAN_LENGTH = 24;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** `reset_time` is an ISO string; epoch numbers are tolerated too. Anything else means "unknown". */
+/** `reset_time` is an ISO string; epoch numbers are tolerated too. Epoch 0 (1970-01-01) or invalid means "unknown / starts at next prompt". */
 function resetSeconds(value: unknown): number | null {
   if (typeof value === 'string') {
     const ms = Date.parse(value);
-    return Number.isFinite(ms) ? Math.round(ms / 1000) : null;
+    return Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : null;
   }
-  return normalizeEpochSeconds(value);
+  const sec = normalizeEpochSeconds(value);
+  return sec !== null && sec > 0 ? sec : null;
 }
 
 /**
@@ -159,13 +160,21 @@ export function parseAntigravityStatusline(raw: string, fallbackUpdatedAt: numbe
 }
 
 /**
- * The hook drops a window once its reset time has passed, so a missing window next to a present one means
- * "0%, starts at the next prompt". With no window at all there is nothing to show yet, so none are invented.
+ * The hook drops a window once its reset time has passed, so a missing sibling within an active family means
+ * "0%, starts at the next prompt". Retired model families (e.g. Argon when absent) are never invented.
  */
 export function ensureAntigravityWindows(windows: readonly UsageWindow[]): UsageWindow[] {
   if (windows.length === 0) return [];
-  const standard = ANTIGRAVITY_SOURCES.map(
-    ({ key, minutes, label, models, order }) =>
+  const hasGemini = windows.some((w) => w.id === 'gemini-5h' || w.id === 'gemini-weekly' || (!w.id && (w.minutes === 300 || w.minutes === 10080)));
+  const has3p = windows.some((w) => w.id === '3p-5h' || w.id === '3p-weekly');
+  const hasArgon = windows.some((w) => w.id === 'gemini-argon-wtu-weekly');
+
+  const standard: UsageWindow[] = [];
+  for (const { key, minutes, label, models, order } of ANTIGRAVITY_SOURCES) {
+    if ((key === 'gemini-5h' || key === 'gemini-weekly') && !hasGemini) continue;
+    if ((key === '3p-5h' || key === '3p-weekly') && !has3p) continue;
+    if (key === 'gemini-argon-wtu-weekly' && !hasArgon) continue;
+    standard.push(
       windows.find((w) => w.id === key || (!w.id && w.minutes === minutes)) ?? {
         id: key,
         label,
@@ -175,7 +184,8 @@ export function ensureAntigravityWindows(windows: readonly UsageWindow[]): Usage
         usedPercent: 0,
         resetsAt: null,
       },
-  );
+    );
+  }
   const extras = windows.filter((w) => w.id && !KNOWN_KEYS.has(w.id));
   return [...standard, ...extras];
 }
